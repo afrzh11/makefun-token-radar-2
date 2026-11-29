@@ -7,6 +7,13 @@
 // plan. board.json's farm steps and the page's detail view both come from here, so
 // they can never drift apart.
 //
+// Ten steps: open, the main position, a second position of a different kind (or on a
+// second chain), the weekly action, the hold, the watch, the claim safety check, the
+// log, a verdict that prices the whole plan against the board's implied value, and an
+// exit plan. The verdict is arithmetic, not a promise: it divides the board's implied
+// value by the plan's total cost and says the farm is worth doing only if you would
+// pay that cost for a ticket on that implied value.
+//
 // Gas is a range per chain, from what a transaction on that chain usually costs; the
 // page states the range, never a quote. Capital follows the protocol's TVL: bigger
 // protocols need a bigger position to count. Hold days follow the protocol's age:
@@ -104,6 +111,38 @@
     return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open';
   }
 
+  /** A second qualifying action of a different kind, or the same position on a second chain. */
+  function secondFor(p, chain) {
+    const name = p.name;
+    const chains = p.chains || [];
+    if (chains.length > 1) {
+      return 'Do the same position again on ' + chains[1] + ' through ' + name + '\u2019s app there, so the wallet is active on two of its chains';
+    }
+    const c = (p.category || '').toLowerCase();
+    if (c.indexOf('lend') !== -1 || c.indexOf('cdp') !== -1 || c.indexOf('collateral') !== -1) {
+      return 'Borrow a small amount against the supply on ' + name + ' and repay it the same week, so the wallet shows both sides of the market';
+    }
+    if (c.indexOf('dex') !== -1 || c.indexOf('leveraged farm') !== -1) {
+      return 'Swap a small amount through ' + name + '\u2019s main pool on ' + chain + ' in the other direction, so the wallet shows a swap as well as liquidity';
+    }
+    if (c.indexOf('yield') !== -1 || c.indexOf('farm') !== -1) {
+      return 'Deposit a second, smaller amount into a different ' + name + ' vault on ' + chain + ', so the wallet holds two vault positions';
+    }
+    if (c.indexOf('staking') !== -1 || c.indexOf('restak') !== -1) {
+      return 'Stake a second, smaller amount through ' + name + ' on a different validator or pool';
+    }
+    if (c.indexOf('perpetual') !== -1 || c.indexOf('derivative') !== -1 || c.indexOf('options') !== -1) {
+      return 'Open a second small hedge on ' + name + ' in the opposite direction and close it within the week';
+    }
+    if (c.indexOf('prediction') !== -1) {
+      return 'Place a second small market position on ' + name + ' on a different market that closes the same week';
+    }
+    if (c.indexOf('curator') !== -1 || c.indexOf('allocator') !== -1 || c.indexOf('manager') !== -1) {
+      return 'Deposit a small amount into a second ' + name + ' vault on ' + chain;
+    }
+    return 'Make a second qualifying action of a different kind on ' + name + ' — a swap, a vote or a deposit — so the wallet\u2019s activity is not one repeated action';
+  }
+
   /** The category's weekly action: the same position, worked again, not a fresh slog. */
   function weeklyFor(p, chain) {
     const c = (p.category || '').toLowerCase();
@@ -141,18 +180,40 @@
     return 'Make one qualifying action on ' + name + ' this week, such as a deposit, a swap or a vote';
   }
 
+  /** A compact number: $1,234,567 or $2.5M. */
+  function money(n) {
+    if (n >= 1000000000) return '$' + (Math.round(n / 100000000) / 10) + 'B';
+    if (n >= 1000000) return '$' + (Math.round(n / 100000) / 10) + 'M';
+    if (n >= 1000) return '$' + Math.round(n).toLocaleString('en-US');
+    return '$' + (Math.round(n * 100) / 100);
+  }
+
   /**
-   * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is
-   * derived from the protocol's own record (category, chains, TVL, age, rank), never from a
-   * hand-written list of names.
+   * A protocol's farm plan: ten steps, each an action with a cost and a time. The plan is
+   * derived from the protocol's own record (category, chains, TVL, age, rank) and the
+   * board's implied value for it, never from a hand-written list of names.
    */
-  function farmSteps(p, age, rank) {
+  function farmSteps(p, age, rank, implied) {
     const chain = chainOf(p);
     const gas = gasFor(chain);
     const capital = capitalFor(p);
     const hold = holdDaysFor(age);
+    const weeks = Math.max(1, Math.ceil(hold / 7));
     const action = actionFor(p, capital, chain);
+    const second = secondFor(p, chain);
     const weekly = weeklyFor(p, chain);
+    const gasMid = (gas.txLow + gas.txHigh) / 2;
+    const txs = 2 + weeks + 1; // open + second position, one a week, one to claim or withdraw
+    const gasTotal = Math.round(gasMid * txs * 100) / 100;
+    const totalCost = capital + gasTotal;
+    const hours = Math.round(((5 + 15 + 10 + 20 * weeks + 10 + 5) / 60) * 10) / 10;
+    const perDollar = implied / Math.max(1, totalCost);
+    const perDollarText = perDollar >= 1000 ? money(perDollar) : '$' + Math.round(perDollar).toLocaleString('en-US');
+    const verdict =
+      'Farm verdict: this plan costs about ' + money(gasTotal) + ' of gas over ' + hold + ' days plus ' + money(capital) +
+      ' of capital tied up, about ' + hours + ' hours of work, for a board implied value of ' + money(implied) +
+      ' — about ' + perDollarText + ' of implied value per $1 of total cost. The farm is worth doing only if you would pay ' +
+      money(totalCost) + ' for a ticket on a ' + money(implied) + ' launch; the implied value is the board\u2019s own model, not a promise';
     return [
       {
         text: 'Open ' + p.name + '\u2019s own app on ' + chain + ' with a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline',
@@ -163,6 +224,11 @@
         text: action,
         cost: '$' + capital + ' of capital and ' + gas.tx + ' of gas',
         time: '15 minutes to set up',
+      },
+      {
+        text: second,
+        cost: gas.tx + ' of gas',
+        time: '10 minutes',
       },
       {
         text: weekly,
@@ -189,6 +255,16 @@
         cost: 'nothing but the log',
         time: '5 minutes',
       },
+      {
+        text: verdict,
+        cost: money(gasTotal) + ' of gas over ' + hold + ' days',
+        time: 'about ' + hours + ' hours of work',
+      },
+      {
+        text: 'Exit: unwind after the claim, or sooner if ' + p.name + '\u2019s TVL falls 30% in a week or its points program ends. Withdraw the position, keep the farm log, and move the capital to the next rank on the board',
+        cost: gas.tx + ' of gas to withdraw',
+        time: '10 minutes',
+      },
     ];
   }
 
@@ -199,7 +275,7 @@
     const capital = capitalFor(p);
     const hold = holdDaysFor(age);
     const weeks = Math.max(1, Math.ceil(hold / 7));
-    const txs = 1 + weeks + 1; // first transaction, one a week, one to claim or withdraw
+    const txs = 2 + weeks + 1; // open + second position, one a week, one to claim or withdraw
     const low = Math.round((gas.txLow * txs) * 10) / 10;
     const high = Math.round((gas.txHigh * txs) * 10) / 10;
     return { capital: capital, gasLow: low, gasHigh: high, hold: hold, txs: txs, chain: chain };
