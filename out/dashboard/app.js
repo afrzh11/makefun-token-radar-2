@@ -3,7 +3,7 @@
 // Rows are positional arrays; the column order is fixed in lib/model.ts dataScript:
 // [rank, slug, name, category, chains, tvl_usd, change_7d, age_days,
 //  peer_multiple, peer_peers, peer_basis, scale_factor, growth_multiplier,
-//  age_factor, implied_value_usd, on_watchlist]
+//  odds_factor, implied_value_usd, on_watchlist]
 // Live rows: [slug, name, category, chains, tvl_usd, mcap_usd, change_7d].
 
 (function () {
@@ -41,6 +41,8 @@
   $('fact-early').textContent = R.early_size;
   $('fact-total').textContent = fmtMoney(R.total_implied_usd);
   $('fact-slope').textContent = String(R.fit.scale_slope);
+  $('fact-cv').textContent = R.tests.cv_current.log_rmse + ' log RMSE';
+  $('fact-live').textContent = R.live_size;
   $('fact-top').textContent = R.rows.length ? R.rows[0][2] : '—';
   $('source').textContent = 'Source: ' + R.source + '. Snapshot ' + R.as_of + ', floor ' + fmtMoney(R.floor_usd) + '.';
   $('model-winsor').textContent = R.fit.winsor_cap + '×';
@@ -57,6 +59,54 @@
   $('peer-body').innerHTML = peerRows.map(function (p) {
     return '<tr><td>' + esc(p.cat) + '</td><td class="num">' + p.mult.toFixed(3) + '×</td><td class="num">' + p.n + '</td><td>' + p.basis + '</td></tr>';
   }).join('');
+
+  // ---- accounting lanes: every protocol in exactly one lane ----
+  $('lanes-body').innerHTML = R.lanes.map(function (l) {
+    return '<tr><td>' + esc(l.lane) + '</td><td class="num">' + l.count + '</td><td>' + esc(l.detail) + '</td></tr>';
+  }).join('') + '<tr><td><strong>Total</strong></td><td class="num"><strong>' + R.total_protocols + '</strong></td><td>Every protocol in the snapshot</td></tr>';
+
+  // ---- held-out tests: the numbers that kept or dropped each term ----
+  var testRows = [R.tests.cv_current, R.tests.cv_old, R.tests.cv_peer_scale_only, R.tests.walk_forward_current, R.tests.walk_forward_old, R.tests.cv_noise_control];
+  $('tests-body').innerHTML = testRows.map(function (t) {
+    return '<tr><td>' + esc(t.test) + '</td><td class="num">' + t.n + '</td><td class="num">' + t.log_rmse.toFixed(4) + '</td><td class="num">' + t.spearman.toFixed(3) + '</td></tr>';
+  }).join('');
+
+  // ---- launch odds by age: the cohorts the curve was read from ----
+  $('odds-body').innerHTML = R.odds.cohorts.map(function (c) {
+    var band = c.lo_days === 0 ? 'Under 90 days' : (c.hi_days >= 100000 ? 'Over 4 years' : (c.lo_days / 365).toFixed(1) + '–' + (c.hi_days / 365).toFixed(1) + ' years');
+    return '<tr><td>' + esc(band) + '</td><td class="num">' + c.protocols + '</td><td class="num">' + c.with_token + ' (' + (c.frac_with_token * 100).toFixed(1) + '%)</td><td class="num">' + c.lambda_per_year.toFixed(3) + '</td></tr>';
+  }).join('');
+
+  // ---- integrity strip: self-checks the page runs over its own data ----
+  (function integrity() {
+    var checks = [];
+    var watchCovered = R.rows.filter(function (r) { return r[15]; }).length;
+    checks.push({ ok: watchCovered === R.watchlist_size, label: 'Watchlist ' + watchCovered + '/' + R.watchlist_size + ' covered' });
+    var ranksOk = R.rows.every(function (r, i) { return r[0] === i + 1; });
+    checks.push({ ok: ranksOk, label: 'Ranks 1..' + R.rows.length });
+    var falling = true;
+    for (var i = 1; i < R.rows.length; i++) if (R.rows[i][14] >= R.rows[i - 1][14]) falling = false;
+    checks.push({ ok: falling, label: 'Implied values strictly falling' });
+    var stepsOk = true;
+    var badStep = '';
+    for (var j = 0; j < R.rows.length; j++) {
+      var rr = R.rows[j];
+      var proto = { slug: rr[1], name: rr[2], category: rr[3], chains: rr[4], tvl_usd: rr[5], change_7d: rr[6] };
+      var steps = window.Plans.farmSteps(proto, rr[7], rr[0], rr[14]);
+      if (steps.length !== 10) { stepsOk = false; badStep = rr[1]; break; }
+      for (var k = 0; k < steps.length; k++) {
+        var s = window.Plans.stepText(steps[k]);
+        if (s.length < 20 || s.length > 600) { stepsOk = false; badStep = rr[1]; break; }
+      }
+      if (!stepsOk) break;
+    }
+    checks.push({ ok: stepsOk, label: '10 farm steps on every row' + (stepsOk ? '' : ' — fails on ' + badStep) });
+    var lanesOk = R.lanes.reduce(function (n, l) { return n + l.count; }, 0) === R.total_protocols;
+    checks.push({ ok: lanesOk, label: 'All ' + R.total_protocols + ' protocols accounted for' });
+    $('integrity-strip').innerHTML = checks.map(function (c) {
+      return '<span class="check' + (c.ok ? ' ok' : ' bad') + '">' + (c.ok ? '✓' : '✗') + ' ' + esc(c.label) + '</span>';
+    }).join('');
+  })();
 
   // ---- filter controls ----
   var cats = {};
@@ -172,9 +222,10 @@
     var parts = [];
     if (r[11] <= 0.30) parts.push('its size factor (' + r[11].toFixed(2) + '×) cuts a ' + fmtMoney(r[5]) + ' TVL down hard: the board\u2019s biggest protocols are discounted, because their tokens trade at a smaller multiple of TVL');
     if (r[8] >= 0.6) parts.push('its peer multiple (' + r[8].toFixed(3) + '× from ' + r[9] + ' traded peer' + (r[9] === 1 ? '' : 's') + ') is among the highest on the board');
-    if (r[6] !== null && r[6] <= -20) parts.push('its 7-day TVL fell ' + Math.abs(r[6]).toFixed(1) + '%, which the growth factor punishes at half weight (0.5×)');
-    if (r[7] !== null && r[7] < 90) parts.push('it has run only ' + r[7] + ' days, so the age factor holds it at 0.80× until it proves it lasts');
-    if (r[7] !== null && r[7] > 1095) parts.push('it has run over three years with no token, so the age factor has started to decay');
+    if (r[6] !== null && r[6] <= -20) parts.push('its 7-day TVL fell ' + Math.abs(r[6]).toFixed(1) + '%, which the fitted growth factor discounts');
+    if (r[6] !== null && r[6] >= 20) parts.push('its 7-day TVL rose ' + r[6].toFixed(1) + '%, which the fitted growth factor discounts — fast arrivals are often mercenary');
+    if (r[13] >= 1.2) parts.push('its launch odds are ' + r[13].toFixed(2) + '×: protocols this young launch at a higher yearly rate than older ones that still record no token');
+    if (r[13] <= 0.85) parts.push('its launch odds are ' + r[13].toFixed(2) + '×: protocols this old that still record no token launch at a lower yearly rate');
     if (parts.length === 0) parts.push('its ' + fmtMoney(r[5]) + ' TVL at a ' + r[8].toFixed(3) + '× peer multiple is what puts it here');
     return 'Ranked #' + r[0] + ' because ' + parts.join('; ') + '.';
   }
@@ -188,13 +239,13 @@
     $('detail-sub').textContent = (r[3] || 'Uncategorised') + ' · ' + (r[4] || []).join(', ') + ' · ' + fmtAge(r[7]) + ' old';
     var product = Math.round(r[5] * r[8] * r[11] * r[12] * r[13]);
     $('detail-equation').textContent =
-      fmtMoneyFull(r[5]) + ' TVL\n× ' + r[8].toFixed(3) + ' peer multiple\n× ' + r[11].toFixed(3) + ' size factor\n× ' + r[12].toFixed(3) + ' growth multiplier\n× ' + r[13].toFixed(3) + ' age factor\n= ' + fmtMoneyFull(product);
+      fmtMoneyFull(r[5]) + ' TVL\n× ' + r[8].toFixed(3) + ' peer multiple\n× ' + r[11].toFixed(3) + ' size factor\n× ' + r[12].toFixed(3) + ' growth multiplier\n× ' + r[13].toFixed(3) + ' launch odds\n= ' + fmtMoneyFull(product);
     var catMedian = r[9] > 0 ? ((r[8] * (r[9] + 5) - 5 * R.fit.global_multiple) / r[9]) : null;
     $('detail-peer-note').textContent = r[10] === 'category'
       ? 'Peer multiple ' + r[8].toFixed(3) + '×: the median of ' + r[9] + ' traded ' + (r[3] || 'Uncategorised') + ' peers (each ratio capped at ' + R.fit.winsor_cap + '×), blended with the global median ' + R.fit.global_multiple + '×.'
       : 'Peer multiple ' + r[8].toFixed(3) + '×: only ' + r[9] + ' traded ' + (r[3] || 'Uncategorised') + ' peer' + (r[9] === 1 ? '' : 's') + ' exist' + (catMedian !== null ? ' (category median ' + catMedian.toFixed(3) + '×)' : '') + ', so the multiple is mostly the global median ' + R.fit.global_multiple + '× — thin evidence, stated, not hidden.';
     $('detail-why').textContent = whySentence(r);
-    var steps = window.Plans.farmSteps(proto, r[7], r[0]);
+    var steps = window.Plans.farmSteps(proto, r[7], r[0], r[14]);
     $('detail-steps').innerHTML = steps.map(function (s) {
       return '<li>' + esc(s.text) + '<span class="cost">Cost: ' + esc(s.cost) + ' · Time: ' + esc(s.time) + '</span></li>';
     }).join('');
