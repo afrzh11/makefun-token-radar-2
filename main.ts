@@ -1,4 +1,4 @@
-// Token Radar, second entry (Node 22, standard library only).
+// Token Radar, third entry (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every pre-token protocol with the model in lib/model.ts, writes the ranked board
@@ -8,9 +8,10 @@
 //
 // The dashboard is a static page, no framework and no network: dashboard/index.html,
 // dashboard/app.css, dashboard/app.js and dashboard/plans.js read /output/data.js, which
-// this program writes from the same board. The model is radar-peer-2: a peer multiple
+// this program writes from the same board. The model is radar-peer-3: a peer multiple
 // winsorized and shrunk by peer count, a size factor fitted from the snapshot itself,
-// an asymmetric growth multiplier and a hump-shaped age factor. Keep the gate's shape.
+// a fitted growth weight (negative: fast arrivals are discounted) and fitted launch
+// odds from the peers' record. Keep the gate's shape.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
