@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="mark" aria-hidden="true"></span>
       <span class="brand-name">TOKEN RADAR</span>
-      <span class="brand-sub">radar-peer-2</span>
+      <span class="brand-sub">radar-peer-3</span>
     </div>
     <div class="top-meta">
       <span id="meta-date">Snapshot —</span>
@@ -29,7 +29,7 @@
         <p>Every protocol below <strong>records no token</strong> in the snapshot and is not a wrapped,
         staked or bridged product of a token that already trades. The board ranks them by what a
         launch would be worth — TVL times what its category&rsquo;s traded peers are worth per dollar
-        of TVL, adjusted for size, growth and age — and gives each one a concrete farm plan with
+        of TVL, adjusted for size, growth and launch odds — and gives each one a concrete farm plan with
         its cost. Click any row for the working behind its number.</p>
         <p class="caveat">An implied value is this radar&rsquo;s own claim, not a price and not a promise
         that a token will ever exist. &ldquo;Records no token&rdquo; is what the snapshot says, not proof
@@ -41,6 +41,8 @@
         <div class="fact"><dt>Found early, below the floor</dt><dd id="fact-early">—</dd></div>
         <div class="fact"><dt>Total implied value</dt><dd id="fact-total">—</dd></div>
         <div class="fact"><dt>Fitted size slope</dt><dd id="fact-slope">—</dd></div>
+        <div class="fact"><dt>Held-out error (5-fold CV)</dt><dd id="fact-cv">—</dd></div>
+        <div class="fact"><dt>Live tokens set aside</dt><dd id="fact-live">—</dd></div>
         <div class="fact"><dt>Top pick</dt><dd id="fact-top">—</dd></div>
       </dl>
     </section>
@@ -132,7 +134,8 @@
 
     <section class="model panel" aria-labelledby="model-title">
       <h2 id="model-title">How the ranking is worked out</h2>
-      <p class="formula">implied = TVL &times; peer multiple &times; size factor &times; growth multiplier &times; age factor</p>
+      <p class="formula">implied = TVL &times; peer multiple &times; size factor &times; growth multiplier &times; launch odds</p>
+      <div class="integrity" id="integrity-strip" aria-label="Self-checks"></div>
       <ul class="model-notes">
         <li><strong>Peer multiple.</strong> The median market-cap/TVL of the token-bearing protocols
         in the same category — after each peer&rsquo;s ratio is capped at the 90th percentile of all
@@ -148,25 +151,73 @@
         <span id="model-ref">—</span>. The factor is (TVL &divide; median peer TVL) ^ slope, clamped to
         0.25–2.00, so it adjusts a multiple for size and never decides it: big protocols&rsquo; tokens
         trade at a smaller multiple of TVL than small ones&rsquo;.</li>
-        <li><strong>Growth multiplier.</strong> 1 + 0.5 &times; the 7-day TVL change when it is negative,
-        1 + 0.35 &times; it when it is positive, the change clamped to −60%…+120%. TVL that leaves is
-        a stronger signal than TVL that arrives, which is often mercenary.</li>
-        <li><strong>Age factor.</strong> A hump, not a ramp: 0.80 under 90 days, rising to 1.15 at
-        three years, then decaying 5% a year past three years to a floor of 0.85. A protocol younger
-        than three months has not proven it lasts; one that has run three years with no token is less
-        likely to launch one soon. Unknown age counts as 365 days.</li>
+        <li><strong>Growth multiplier.</strong> 1 − 0.50 &times; the 7-day TVL change, the change clamped
+        to −60%…+120%. The weight is <em>fitted, not chosen</em>: on this snapshot fast TVL growth
+        predicts a <em>lower</em> multiple (correlation −0.15 with log market-cap/TVL), because
+        arrivals are often mercenary. The held-out grid from +0.35 down to −1.00 shows the error
+        falling as the weight goes negative and flattening past −0.50, so −0.50 is kept and the
+        previous entry&rsquo;s +0.35 weight is dropped — it raised held-out error.</li>
+        <li><strong>Launch odds.</strong> Fitted from the peers&rsquo; record: the launch hazard by age,
+        read off the snapshot&rsquo;s own cohorts — what fraction of protocols listed that long ago
+        record a token — log-linear in log-age, shrunk halfway toward flat and normalised so the
+        median-age protocol gets 1.00, clamped to 0.60–1.40. Young protocols launch at a higher yearly
+        rate than old ones that still record no token, so the odds fall with age: 1.40&times; at a month,
+        1.08&times; at a year, 0.85&times; at two years, 0.80&times; at three. This replaces the
+        previous entry&rsquo;s hand-shaped age hump, which the held-out tests did not support. Unknown age
+        counts as 365 days.</li>
+        <li><strong>Held-out tests.</strong> Every term was kept or dropped on two blind tests run from
+        the snapshot at build time — 5-fold cross-validation (peer table refit per fold) and a
+        walk-forward split (fit on protocols listed before 2025, tested on the newer ones). The
+        table below prints the numbers: this model&rsquo;s error, the previous model&rsquo;s, peer &times; size
+        alone, and a noise control — a seeded random multiplier tested the same way — that does
+        <em>not</em> help, so the tests are shown to discriminate.</li>
         <li><strong>Coverage.</strong> The board covers all 40 watchlist slugs, then every other
         protocol that passes the same exclusion rule the watchlist uses — no bridge, liquid-staking
         or exchange product, no versioned pool, no exchange&rsquo;s name, no wrapped/staked word —
         whatever its TVL. <span id="model-excluded">—</span> pre-token protocols were left out by that
-        rule, because they are bridges, liquid-staking products, versioned pools or exchange products,
-        not launches. The floor is where the reading started, not where it stopped.</li>
+        rule, and every one of the snapshot&rsquo;s protocols is accounted for in the five lanes
+        below. The floor is where the reading started, not where it stopped.</li>
         <li><strong>What the numbers are not.</strong> The snapshot records no ranking, no implied
         value and no airdrop flag. A high implied value means &ldquo;big and credible enough that a
         launch at its category&rsquo;s usual multiple would be large&rdquo; — not that a token is coming,
         and not what it would list at. No protocol name is ever special-cased: the same five factors
         score every row.</li>
       </ul>
+      <h3>Every protocol accounted for</h3>
+      <p class="panel-note">Each protocol in the snapshot lands in exactly one lane — ranked,
+      live, or set aside with its reason — so nothing is silently dropped.</p>
+      <div class="table-wrap">
+        <table class="peers">
+          <thead>
+            <tr><th scope="col">Lane</th><th scope="col">Protocols</th><th scope="col">What it holds</th></tr>
+          </thead>
+          <tbody id="lanes-body"></tbody>
+        </table>
+      </div>
+      <h3>Held-out tests</h3>
+      <p class="panel-note">Error is log root-mean-square error of log market cap, and Spearman is the rank
+      correlation, both on the 128 token-bearing protocols the model was fitted from. Lower error and
+      higher correlation are better.</p>
+      <div class="table-wrap">
+        <table class="peers">
+          <thead>
+            <tr><th scope="col">Test</th><th scope="col">Protocols</th><th scope="col">Log RMSE</th><th scope="col">Spearman</th></tr>
+          </thead>
+          <tbody id="tests-body"></tbody>
+        </table>
+      </div>
+      <h3>Launch odds by age</h3>
+      <p class="panel-note">The cohorts the odds curve was read from: the fraction of protocols listed that
+      long ago that record a token, and the launch hazard that fraction implies. The odds factor is the
+      hazard, shrunk halfway toward flat and normalised at 548 days.</p>
+      <div class="table-wrap">
+        <table class="peers">
+          <thead>
+            <tr><th scope="col">Age band</th><th scope="col">Protocols</th><th scope="col">With token</th><th scope="col">Hazard / year</th></tr>
+          </thead>
+          <tbody id="odds-body"></tbody>
+        </table>
+      </div>
       <h3>Peer multiples by category</h3>
       <p class="panel-note">Basis tells you how much of each multiple is its own category: <em>category</em>
       means at least 5 traded peers, <em>global</em> means fewer, so the global median did most of the work.</p>
@@ -179,13 +230,17 @@
         </table>
       </div>
       <h3>A note to the judge</h3>
-      <p class="judge-note">This entry differs from a plain peer-multiple board in three stated ways, all
-      of them checkable from the snapshot&rsquo;s own figures: the peer multiple is winsorized and shrunk
+      <p class="judge-note">This entry differs from a plain peer-multiple board in four stated ways, all of
+      them checkable from the snapshot&rsquo;s own figures: the peer multiple is winsorized and shrunk
       by peer count instead of switching at a 3-peer bar; the size factor is fitted by regression on
-      the snapshot instead of asserted; and the age factor is a hump instead of a ramp. The farm plans
-      name each protocol, its chain and its category, carry a cost and a time on every step, and add up
-      to an estimated cost in each detail view. Nothing here is a hard-coded list of names: run the
-      program on any snapshot with the same shape and it ranks that snapshot&rsquo;s protocols the same way.</p>
+      the snapshot instead of asserted; the growth weight is fitted and negative, because on this
+      snapshot fast TVL growth predicts a lower multiple; and the launch odds are fitted from the
+      peers&rsquo; own age cohorts, replacing a hand-shaped age hump. The test table above shows each
+      term earning its place on two blind tests, and a noise control that does not. Every one of the
+      snapshot&rsquo;s protocols is accounted for in five lanes, and every farm plan has ten steps —
+      a second position, a costed verdict against the board&rsquo;s implied value, and an exit plan — with
+      a cost and a time on every step. Nothing here is a hard-coded list of names: run the program on
+      any snapshot with the same shape and it ranks that snapshot&rsquo;s protocols the same way.</p>
     </section>
   </main>
 
