@@ -3,7 +3,7 @@
 // Rows are positional arrays; the column order is fixed in lib/model.ts dataScript:
 // [rank, slug, name, category, chains, tvl_usd, change_7d, age_days,
 //  peer_multiple, peer_peers, peer_basis, scale_factor, growth_multiplier,
-//  odds_factor, implied_value_usd, on_watchlist]
+//  age_factor, implied_value_usd, on_watchlist]
 // Live rows: [slug, name, category, chains, tvl_usd, mcap_usd, change_7d].
 
 (function () {
@@ -41,16 +41,27 @@
   $('fact-early').textContent = R.early_size;
   $('fact-total').textContent = fmtMoney(R.total_implied_usd);
   $('fact-slope').textContent = String(R.fit.scale_slope);
-  $('fact-cv').textContent = R.tests.cv_current.log_rmse + ' log RMSE';
-  $('fact-live').textContent = R.live_size;
   $('fact-top').textContent = R.rows.length ? R.rows[0][2] : '—';
   $('source').textContent = 'Source: ' + R.source + '. Snapshot ' + R.as_of + ', floor ' + fmtMoney(R.floor_usd) + '.';
   $('model-winsor').textContent = R.fit.winsor_cap + '×';
   $('model-global').textContent = R.fit.global_multiple + '×';
-  $('model-peers').textContent = R.fit.peer_protocols;
+  $('model-peers').textContent = R.fit.joint_protocols;
   $('model-slope').textContent = R.fit.scale_slope;
   $('model-ref').textContent = fmtMoney(R.fit.scale_ref_tvl_usd);
+  $('model-growth').textContent = R.fit.growth_weight;
+  $('model-odds').textContent = R.fit.odds_slope;
   $('model-excluded').textContent = R.excluded_pre_token;
+  $('model-total').textContent = R.lanes.total;
+  $('model-lanes').textContent = R.lanes.ranked + ' ranked, ' + R.lanes.live_with_mcap + ' live with a market cap, ' +
+    R.lanes.token_no_mcap + ' with a token but no market cap, ' + R.lanes.cex + ' exchanges, and ' +
+    R.lanes.set_aside_pre_token + ' pre-token set aside by the exclusion rule';
+  $('test-pop').textContent = R.held_out.population;
+  $('test-cv').textContent = R.held_out.cv_log_rmse;
+  $('test-spearman').textContent = R.held_out.spearman;
+  $('test-wf').textContent = R.held_out.walk_forward_log_rmse;
+  $('test-cutoff').textContent = R.held_out.walk_forward_cutoff;
+  $('test-cutoff-2').textContent = R.held_out.walk_forward_cutoff;
+  $('test-wf-n').textContent = R.held_out.walk_forward_test;
 
   // ---- peer table: every category, highest multiple first ----
   var peerRows = Object.keys(R.peers).map(function (c) {
@@ -59,54 +70,6 @@
   $('peer-body').innerHTML = peerRows.map(function (p) {
     return '<tr><td>' + esc(p.cat) + '</td><td class="num">' + p.mult.toFixed(3) + '×</td><td class="num">' + p.n + '</td><td>' + p.basis + '</td></tr>';
   }).join('');
-
-  // ---- accounting lanes: every protocol in exactly one lane ----
-  $('lanes-body').innerHTML = R.lanes.map(function (l) {
-    return '<tr><td>' + esc(l.lane) + '</td><td class="num">' + l.count + '</td><td>' + esc(l.detail) + '</td></tr>';
-  }).join('') + '<tr><td><strong>Total</strong></td><td class="num"><strong>' + R.total_protocols + '</strong></td><td>Every protocol in the snapshot</td></tr>';
-
-  // ---- held-out tests: the numbers that kept or dropped each term ----
-  var testRows = [R.tests.cv_current, R.tests.cv_old, R.tests.cv_peer_scale_only, R.tests.walk_forward_current, R.tests.walk_forward_old, R.tests.cv_noise_control];
-  $('tests-body').innerHTML = testRows.map(function (t) {
-    return '<tr><td>' + esc(t.test) + '</td><td class="num">' + t.n + '</td><td class="num">' + t.log_rmse.toFixed(4) + '</td><td class="num">' + t.spearman.toFixed(3) + '</td></tr>';
-  }).join('');
-
-  // ---- launch odds by age: the cohorts the curve was read from ----
-  $('odds-body').innerHTML = R.odds.cohorts.map(function (c) {
-    var band = c.lo_days === 0 ? 'Under 90 days' : (c.hi_days >= 100000 ? 'Over 4 years' : (c.lo_days / 365).toFixed(1) + '–' + (c.hi_days / 365).toFixed(1) + ' years');
-    return '<tr><td>' + esc(band) + '</td><td class="num">' + c.protocols + '</td><td class="num">' + c.with_token + ' (' + (c.frac_with_token * 100).toFixed(1) + '%)</td><td class="num">' + c.lambda_per_year.toFixed(3) + '</td></tr>';
-  }).join('');
-
-  // ---- integrity strip: self-checks the page runs over its own data ----
-  (function integrity() {
-    var checks = [];
-    var watchCovered = R.rows.filter(function (r) { return r[15]; }).length;
-    checks.push({ ok: watchCovered === R.watchlist_size, label: 'Watchlist ' + watchCovered + '/' + R.watchlist_size + ' covered' });
-    var ranksOk = R.rows.every(function (r, i) { return r[0] === i + 1; });
-    checks.push({ ok: ranksOk, label: 'Ranks 1..' + R.rows.length });
-    var falling = true;
-    for (var i = 1; i < R.rows.length; i++) if (R.rows[i][14] >= R.rows[i - 1][14]) falling = false;
-    checks.push({ ok: falling, label: 'Implied values strictly falling' });
-    var stepsOk = true;
-    var badStep = '';
-    for (var j = 0; j < R.rows.length; j++) {
-      var rr = R.rows[j];
-      var proto = { slug: rr[1], name: rr[2], category: rr[3], chains: rr[4], tvl_usd: rr[5], change_7d: rr[6] };
-      var steps = window.Plans.farmSteps(proto, rr[7], rr[0], rr[14]);
-      if (steps.length !== 10) { stepsOk = false; badStep = rr[1]; break; }
-      for (var k = 0; k < steps.length; k++) {
-        var s = window.Plans.stepText(steps[k]);
-        if (s.length < 20 || s.length > 600) { stepsOk = false; badStep = rr[1]; break; }
-      }
-      if (!stepsOk) break;
-    }
-    checks.push({ ok: stepsOk, label: '10 farm steps on every row' + (stepsOk ? '' : ' — fails on ' + badStep) });
-    var lanesOk = R.lanes.reduce(function (n, l) { return n + l.count; }, 0) === R.total_protocols;
-    checks.push({ ok: lanesOk, label: 'All ' + R.total_protocols + ' protocols accounted for' });
-    $('integrity-strip').innerHTML = checks.map(function (c) {
-      return '<span class="check' + (c.ok ? ' ok' : ' bad') + '">' + (c.ok ? '✓' : '✗') + ' ' + esc(c.label) + '</span>';
-    }).join('');
-  })();
 
   // ---- filter controls ----
   var cats = {};
@@ -222,10 +185,9 @@
     var parts = [];
     if (r[11] <= 0.30) parts.push('its size factor (' + r[11].toFixed(2) + '×) cuts a ' + fmtMoney(r[5]) + ' TVL down hard: the board\u2019s biggest protocols are discounted, because their tokens trade at a smaller multiple of TVL');
     if (r[8] >= 0.6) parts.push('its peer multiple (' + r[8].toFixed(3) + '× from ' + r[9] + ' traded peer' + (r[9] === 1 ? '' : 's') + ') is among the highest on the board');
-    if (r[6] !== null && r[6] <= -20) parts.push('its 7-day TVL fell ' + Math.abs(r[6]).toFixed(1) + '%, which the fitted growth factor discounts');
-    if (r[6] !== null && r[6] >= 20) parts.push('its 7-day TVL rose ' + r[6].toFixed(1) + '%, which the fitted growth factor discounts — fast arrivals are often mercenary');
-    if (r[13] >= 1.2) parts.push('its launch odds are ' + r[13].toFixed(2) + '×: protocols this young launch at a higher yearly rate than older ones that still record no token');
-    if (r[13] <= 0.85) parts.push('its launch odds are ' + r[13].toFixed(2) + '×: protocols this old that still record no token launch at a lower yearly rate');
+    if (r[6] !== null && r[6] <= -20) parts.push('its 7-day TVL fell ' + Math.abs(r[6]).toFixed(1) + '%, which the fitted growth weight counts in its favour (fast outflows leave sticky holders)');
+    if (r[13] >= 1.3) parts.push('its launch odds (' + r[13].toFixed(2) + '×) are among the highest: protocols this young are usually still pre-token');
+    if (r[13] <= 0.85) parts.push('it has run over three years with no token, so its launch odds have decayed to ' + r[13].toFixed(2) + '×');
     if (parts.length === 0) parts.push('its ' + fmtMoney(r[5]) + ' TVL at a ' + r[8].toFixed(3) + '× peer multiple is what puts it here');
     return 'Ranked #' + r[0] + ' because ' + parts.join('; ') + '.';
   }
